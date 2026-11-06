@@ -1,0 +1,11 @@
+build/
+*.o
+__pycache__/
+data/
+outputs/
+slurm/
+*.code-workspace
+.vscode/
+# kept local for now (not published)
+prototype/
+docs/
