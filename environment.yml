@@ -1,0 +1,26 @@
+# Toolchain for MEC-Order-Reprojection-Parallelized: the C++ core (core/), the CUDA batch scorer (gpu/) and the
+# Python scripts of bench/ and prototype/. Data generation and evaluation are not done in this repository: the
+# datasets (.npy samples, true DAGs) are produced by the MEC-Order-Reprojection pipeline, whose environment.yml pins
+# the generator's numpy for byte-identical samples; here only the files are read, so nothing is pinned for that.
+#
+#   PYTHONNOUSERSITE=1 conda env create -f environment.yml && conda activate mec-order-reprojection-gpu
+#   cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release -DEIGEN3_INCLUDE_DIR=$CONDA_PREFIX/include/eigen3
+#   cmake --build core/build -j
+#
+# The GPU node used for the project (RTX 6000 Ada, driver runtime 12.9) also has the same toolchain pre-installed as
+# /opt/anaconda3/envs/cuda-proj (Python 3.11.18, numpy 2.4.6, cupy 14.2.0, nvcc 12.6); either environment works.
+name: mec-order-reprojection-gpu
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy>=2.1            # bench/*.py (workload statistics, equivalence checks) and the prototype
+  - cupy>=13              # prototype/gs_gpu*.py (CuPy RawKernel versions of the kernels); not needed for the CUDA build
+  - cuda-version=12.6
+  - cuda-nvcc             # compiles gpu/*.cu (CMake: -DCMAKE_CUDA_COMPILER=$CONDA_PREFIX/bin/nvcc)
+  - cuda-cudart-dev
+  # build tools for the C++ core (optional: use the system CMake / Eigen / BLAS instead)
+  - cmake>=3.20
+  - eigen=3.4.*           # the core's scores were validated with Eigen 3.4; a newer Eigen changes BIC values in the 10th digit
+  - zlib
+  - openblas

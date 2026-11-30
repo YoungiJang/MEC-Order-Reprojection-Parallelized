@@ -9,6 +9,8 @@ measure_time(const std::chrono::high_resolution_clock::time_point start_time) {
             .count();
 }
 
+#ifndef MEC_ORDER_PAIR_HASH_DEFINED
+#define MEC_ORDER_PAIR_HASH_DEFINED
 // define hash function for pairs of ints
 template<>
 struct std::hash<std::pair<int, int>> {
@@ -18,3 +20,4 @@ struct std::hash<std::pair<int, int>> {
         return h1;
     }
 };// namespace std
+#endif

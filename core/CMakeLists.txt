@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(mec_order_reprojection LANGUAGES CXX)
+project(amojump LANGUAGES CXX)
 
 if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
@@ -40,31 +40,66 @@ add_library(cnpy STATIC third_party/cnpy/cnpy.cpp)
 target_include_directories(cnpy PUBLIC third_party/cnpy)
 target_link_libraries(cnpy PUBLIC ZLIB::ZLIB)
 
-# The executable keeps the name `boss`: every pipeline command and script invokes it by that name.
 add_executable(
-    boss
+    amojump
     src/main.cpp
-    src/BICScorer.cpp
-    src/BICScorer.h
-    src/BossOrderSearch.cpp
-    src/BossOrderSearch.h
     src/AmoEnum.cpp
     src/AmoEnum.h
     src/AmoJump.cpp
     src/AmoJump.h
+    src/BICScorer.cpp
+    src/BICScorer.h
     src/ChainComponents.cpp
     src/ChainComponents.h
+    src/GrowShrinkTree.cpp
+    src/GrowShrinkTree.h
+    src/OrderBatchScorer.cpp
+    src/OrderBatchScorer.h
+    src/Scorer.h
     src/cpdag.cpp
     src/cpdag.h
-    src/ScorerInterface.h
     src/set_ops.cpp
     src/set_ops.h
     src/utils.h
 )
 
-target_include_directories(boss PRIVATE src third_party)
+target_include_directories(amojump PRIVATE src third_party)
 if(BLAS_INCLUDE_DIRS)
-    target_include_directories(boss PRIVATE ${BLAS_INCLUDE_DIRS})
+    target_include_directories(amojump PRIVATE ${BLAS_INCLUDE_DIRS})
 endif()
-target_link_libraries(boss PRIVATE cnpy Eigen3::Eigen ${BLAS_LIBRARIES})
-target_compile_features(boss PRIVATE cxx_std_23)
+target_link_libraries(amojump PRIVATE cnpy Eigen3::Eigen ${BLAS_LIBRARIES})
+target_compile_features(amojump PRIVATE cxx_std_23)
+
+# Batch scorers (--batch_scorer omp | gpu); cpu needs nothing extra.
+option(MEC_OPENMP "Build the OpenMP batch scorer (--batch_scorer omp)" ON)
+option(MEC_GPU "Build the CUDA batch scorer in ../gpu (--batch_scorer gpu)" OFF)
+if(MEC_OPENMP)
+    find_package(OpenMP)
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(amojump PRIVATE OpenMP::OpenMP_CXX)
+        target_compile_definitions(amojump PRIVATE MEC_OPENMP=1)
+        message(STATUS "OpenMP batch scorer: enabled")
+    else()
+        message(WARNING "OpenMP not found: --batch_scorer omp will be unavailable")
+    endif()
+endif()
+if(MEC_GPU)
+    if(NOT CMAKE_CUDA_ARCHITECTURES)
+        set(CMAKE_CUDA_ARCHITECTURES 89)   # RTX 6000 Ada; pass -DCMAKE_CUDA_ARCHITECTURES=... for another GPU
+    endif()
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+    # The .cu host pass may run a different compiler than the C++ sources (e.g. a conda gcc with its own sysroot
+    # when the system glibc is newer than the CUDA headers support). The executable is linked by the C++ compiler,
+    # so the CUDA host compiler's implicit link directories and libraries must not leak into that link.
+    set(CMAKE_CUDA_IMPLICIT_LINK_LIBRARIES "")
+    set(CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES "${CUDAToolkit_LIBRARY_DIR}")
+    set(CMAKE_CUDA_IMPLICIT_LINK_FRAMEWORK_DIRECTORIES "")
+    target_sources(amojump PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../gpu/gs_batch.cu ${CMAKE_CURRENT_SOURCE_DIR}/../gpu/gs_batch.h)
+    set_target_properties(amojump PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_RUNTIME_LIBRARY None
+                                             CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}")   # the runtime is CUDA::cudart below
+    target_include_directories(amojump PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../gpu)
+    target_link_libraries(amojump PRIVATE CUDA::cudart)
+    target_compile_definitions(amojump PRIVATE MEC_GPU=1)
+    message(STATUS "CUDA batch scorer: enabled (arch ${CMAKE_CUDA_ARCHITECTURES})")
+endif()
