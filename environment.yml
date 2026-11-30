@@ -1,26 +1,30 @@
-# Toolchain for MEC-Order-Reprojection-Parallelized: the C++ core (core/), the CUDA batch scorer (gpu/) and the
-# Python scripts of bench/ and prototype/. Data generation and evaluation are not done in this repository: the
-# datasets (.npy samples, true DAGs) are produced by the MEC-Order-Reprojection pipeline, whose environment.yml pins
-# the generator's numpy for byte-identical samples; here only the files are read, so nothing is pinned for that.
+# Toolchain for MEC-Order-Reprojection-Parallelized: data generation (data_generation/), the C++ core (core/) and the
+# CUDA batch scorer (gpu/).
 #
 #   PYTHONNOUSERSITE=1 conda env create -f environment.yml && conda activate mec-order-reprojection-gpu
-#   cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release -DEIGEN3_INCLUDE_DIR=$CONDA_PREFIX/include/eigen3
-#   cmake --build core/build -j
 #
-# The GPU node used for the project (RTX 6000 Ada, driver runtime 12.9) also has the same toolchain pre-installed as
-# /opt/anaconda3/envs/cuda-proj (Python 3.11.18, numpy 2.4.6, cupy 14.2.0, nvcc 12.6); either environment works.
+# PYTHONNOUSERSITE=1 keeps pip from treating packages in ~/.local as already installed; keep it set when running the
+# generator too. The Python packages are pinned PyPI wheels on purpose: generate_samples.py draws the data with
+# numpy's legacy RNG + multivariate_normal, whose samples depend on the LAPACK bundled with the numpy wheel. With
+# these exact wheels a seed reproduces a dataset byte for byte (the same pins as the MEC-Order-Reprojection research
+# repository); a different numpy build gives data from the same distribution but with different values.
 name: mec-order-reprojection-gpu
 channels:
   - conda-forge
 dependencies:
-  - python=3.11
-  - numpy>=2.1            # bench/*.py (workload statistics, equivalence checks) and the prototype
-  - cupy>=13              # prototype/gs_gpu*.py (CuPy RawKernel versions of the kernels); not needed for the CUDA build
+  - python=3.10
+  - pip
+  - pip:
+      - numpy==2.2.6
+      - scipy==1.15.3
+      - networkx==3.4.2        # scale-free graphs (Barabasi-Albert)
+      - sempler==0.2.14        # ER DAG generator (dag_avg_deg) and linear-Gaussian sampler
+  # CUDA toolkit for the GPU scorer (gpu/*.cu; CMake: -DCMAKE_CUDA_COMPILER=$CONDA_PREFIX/bin/nvcc)
   - cuda-version=12.6
-  - cuda-nvcc             # compiles gpu/*.cu (CMake: -DCMAKE_CUDA_COMPILER=$CONDA_PREFIX/bin/nvcc)
+  - cuda-nvcc
   - cuda-cudart-dev
   # build tools for the C++ core (optional: use the system CMake / Eigen / BLAS instead)
   - cmake>=3.20
-  - eigen=3.4.*           # the core's scores were validated with Eigen 3.4; a newer Eigen changes BIC values in the 10th digit
+  - eigen=3.4.*                # the core's scores were validated with Eigen 3.4; a newer Eigen changes BIC values in the 10th digit
   - zlib
   - openblas

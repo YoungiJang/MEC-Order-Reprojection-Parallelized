@@ -51,12 +51,14 @@ scored on separate CUDA streams, so the CPU enumerates the next chunk while the 
 | `core/src/OrderBatchScorer.*` | the `cpu`, `omp` and `gpu` batch scorers |
 | `gpu/gs_batch.*` | the CUDA batch scorer |
 | `core/third_party/` | cnpy (`.npy` reader), cxxopts (command line) |
-| `environment.yml` | toolchain (CMake, Eigen 3.4, BLAS, CUDA 12.6 nvcc, numpy) |
+| `data_generation/` | ground-truth DAGs (ER, scale-free) and linear-Gaussian samples |
+| `environment.yml` | toolchain (pinned Python packages of the generator, CMake, Eigen 3.4, BLAS, CUDA 12.6 nvcc) |
 
 ## Build
 
 Requirements: CMake >= 3.20, a C++23 compiler, Eigen 3.4 (header only), zlib, a BLAS; for the GPU scorer CUDA 12.x
-and an NVIDIA GPU (developed on an RTX 6000 Ada). `environment.yml` provides all of it:
+and an NVIDIA GPU (developed on an RTX 6000 Ada); for the data generator Python 3.10 with the pinned numpy, scipy,
+networkx and sempler wheels. `environment.yml` provides all of it:
 
 ```bash
 PYTHONNOUSERSITE=1 conda env create -f environment.yml && conda activate mec-order-reprojection-gpu
@@ -80,9 +82,32 @@ cmake -S core -B core/build_gpu ... -DCMAKE_CXX_COMPILER=g++-13 \
       -DCMAKE_CUDA_HOST_COMPILER=$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-g++
 ```
 
+## Data
+
+`data_generation/` creates the ground-truth DAGs and samples from them, in the layout and with the generator of the
+MEC-Order-Reprojection research repository (a seed reproduces its datasets byte for byte with the pinned wheels of
+`environment.yml`):
+
+- `generate_graph.py`: ER DAGs (edge probability `avg_deg / (p - 1)`, random topological order, via `sempler`) and
+  scale-free DAGs (Barabasi-Albert with attachment `m`, random topological order), one per seed 1..`n_graphs`.
+- `generate_samples.py`: linear-Gaussian data from each DAG: weights `+-U(0.5, 2)`, noise means `N(0, 1)`, noise
+  variances `U(0.1, 0.5)` (L1-row-normalized weights if sampling overflows); the global numpy RNG is reset to the
+  graph's seed before every dataset. A missing DAG is generated first; existing files are skipped.
+- `data_generation.sh`: the settings block (graph type, `P`, `DEG` or `M`, `N_GRAPHS`, `N_SAMPLES`) and the call.
+
+```bash
+PYTHONNOUSERSITE=1 bash data_generation/data_generation.sh        # p=50, deg 2/3/5, n 1e5/1e6/1e7, seeds 1..30
+PYTHONNOUSERSITE=1 python data_generation/generate_samples.py --graph_type er --p 50 --avg_deg 3 \
+      --n_graphs 30 --n_samples 10000                              # one cell directly
+```
+
+Layout: `data/graph/ER/var{p}/deg{deg}/ER_var{p}_deg{deg}_{seed}.npy` (and `.csv`) for the DAGs,
+`data/samples/ER/var{p}/deg{deg}/n{n}/var{p}_deg{deg}_n{n}_{seed}.npy` for the samples (`n x p` float64);
+`data/` is not tracked by git. A sample of `n = 1e7` at `p = 50` is 4 GB.
+
 ## Run
 
-The input is an `n x p` float64 `.npy` matrix (samples in rows, C-contiguous).
+The input is an `n x p` float64 `.npy` matrix (samples in rows, C-contiguous), e.g. a file of `data/samples/`.
 
 ```bash
 ./core/build_gpu/amojump --input data.npy --output graph.csv --stats stats.txt                       # one CPU thread
