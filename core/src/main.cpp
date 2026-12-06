@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -181,6 +182,14 @@ int main(int argc, char* argv[]) {
              cxxopts::value<int>()->default_value("2"))
             ("gpu_smem_cov", "[gpu] stage the covariance matrix in shared memory: auto, on or off",
              cxxopts::value<std::string>()->default_value("auto"))
+            ("gpu_ablation", "[gpu] experiments only: switch optimizations off, comma separated: warp_kernel, thread_kernel, "
+                             "natural_order, fixed_kmax, sync (see OrderBatchScorer.h); the result is unchanged",
+             cxxopts::value<std::string>()->default_value(""))
+            ("checkpoint", "Checkpoint file: the search state is saved there periodically, and a run that finds the "
+                           "file resumes from it (same result as an uninterrupted run); removed when the run finishes",
+             cxxopts::value<std::string>()->default_value(""))
+            ("checkpoint_interval", "Seconds of search time between checkpoints",
+             cxxopts::value<double>()->default_value("1800"))
             ("help,h", "Print usage");
     try {
         auto args = options.parse(argc, argv);
@@ -232,7 +241,8 @@ int main(int argc, char* argv[]) {
         const std::string batch_kind = lowercase_copy(args["batch_scorer"].as<std::string>());
         std::unique_ptr<OrderBatchScorer> batch_scorer =
                 make_batch_scorer(batch_kind, scorer, args["omp_threads"].as<int>(), args["gpu_slots"].as<int>(),
-                                  lowercase_copy(args["gpu_smem_cov"].as<std::string>()));
+                                  lowercase_copy(args["gpu_smem_cov"].as<std::string>()),
+                                  lowercase_copy(args["gpu_ablation"].as<std::string>()));
         int batch_size = args["batch_size"].as<int>();
         if (batch_size < 0) {
             throw std::runtime_error("batch_size must be >= 0");
@@ -242,6 +252,12 @@ int main(int argc, char* argv[]) {
         }
         batch_scorer->reserve_chunk(batch_size);
         jump_options.batch = batch_scorer.get();
+        jump_options.n_variables = n_variables;
+        jump_options.checkpoint_path = args["checkpoint"].as<std::string>();
+        jump_options.checkpoint_interval = args["checkpoint_interval"].as<double>();
+        if (jump_options.checkpoint_interval <= 0.0) {
+            throw std::runtime_error("checkpoint_interval must be > 0");
+        }
         jump_options.batch_size = batch_size;
         std::cout << "Batch scorer: " << batch_scorer->name() << ", chunk " << batch_size << '\n';
 
@@ -253,8 +269,10 @@ int main(int argc, char* argv[]) {
         std::cout << "Running AMO-jump\n";
         started = std::chrono::high_resolution_clock::now();
         const AmoJumpResult jump = amo_jump(start, scorer, jump_options);
-        const double elapsed_secs =
-                std::chrono::duration<double>(std::chrono::high_resolution_clock::now() - started).count();
+        // resumed from a checkpoint: the summed search time of the segments (see AmoJumpOptions)
+        const double elapsed_secs = jump.segments > 1
+                ? jump.runtime_s
+                : std::chrono::duration<double>(std::chrono::high_resolution_clock::now() - started).count();
 
         const std::vector<FlatSet> output_graph = graph_type == "cpdag" ? dag_to_cpdag(jump.parents) : jump.parents;
         write_adjacency_matrix(args["output"].as<std::string>(), output_graph);
@@ -292,8 +310,14 @@ int main(int argc, char* argv[]) {
         stats_file << "pj_start_score, " << jump.start_score << '\n';
         stats_file << "batch_scorer, " << batch_kind << '\n';
         stats_file << "batch_size, " << batch_size << '\n';
+        stats_file << "segments, " << jump.segments << '\n';
+        stats_file << "gpu_ablation, " << args["gpu_ablation"].as<std::string>() << '\n';
         write_sorted_statistics(stats_file, statistics);
 
+        stats_file.close();
+        if (!jump_options.checkpoint_path.empty()) {
+            std::remove(jump_options.checkpoint_path.c_str());       // the run is complete
+        }
         std::cout << "Done in " << elapsed_secs << " seconds\n";
         std::cout << "Score: " << jump.score << '\n';
         std::cout << "Edges: " << count_edges(jump.parents) << '\n';

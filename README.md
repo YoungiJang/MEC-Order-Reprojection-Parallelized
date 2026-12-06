@@ -33,7 +33,7 @@ thread; the candidates are collected into chunks and handed to a batch scorer, `
 |---|---|
 | `cpu` (default) | one thread, candidate after candidate: the research implementation's speed |
 | `omp` | the same projection, the candidates of a chunk spread over OpenMP threads |
-| `gpu` | CUDA kernel (`gpu/gs_batch.cu`): one warp per (candidate, variable); the 32 lanes evaluate the candidate parents of a grow step (or the removals of a shrink step) in parallel and a shuffle reduction picks the best; the Cholesky factor of the current parent set is built once per step in shared memory and shared by all lanes |
+| `gpu` | CUDA kernels (`gpu/gs_batch.cu`), one task per (candidate, variable), two kernels chosen per chunk: the thread kernel (one thread runs the grow-shrink search of its task) when the chunk has enough tasks to fill the GPU, the warp kernel (one warp per task, the 32 lanes share the candidates of a step) otherwise. Tasks are listed heaviest position first, the kernel is instantiated for the smallest parent-set bound that holds (8 to 64), and the covariance matrix sits in shared memory |
 
 The result does not depend on the scorer, only the time does. With `gpu`, chunks are copied to pinned memory and
 scored on separate CUDA streams, so the CPU enumerates the next chunk while the previous one is scored.
@@ -136,7 +136,13 @@ Options that change only the time:
 | `--batch_size` | 0 = automatic | candidates per chunk: 1 for `cpu`, 16 x threads for `omp`, 8192 for `gpu` (larger chunks amortize the fixed cost of a GPU launch and copy) |
 | `--omp_threads` | 0 = OpenMP default | threads of the `omp` scorer |
 | `--gpu_slots` | 2 | chunks in flight on separate CUDA streams |
-| `--gpu_smem_cov` | auto | keep the covariance matrix in the GPU's shared memory: `auto` (when it still leaves room for enough warps per block), `on`, `off` |
+| `--gpu_smem_cov` | auto | keep the covariance matrix in the GPU's shared memory: `auto`, `on`, `off` |
+| `--gpu_ablation` | none | experiments only: switch optimizations off, comma separated: `warp_kernel` / `thread_kernel` (always that kernel instead of the per-chunk choice), `natural_order` (tasks ordering by ordering), `fixed_kmax` (parent-set bound 64 for every chunk), `sync` (wait for every chunk, no overlap) |
+
+Long runs: `--checkpoint FILE` saves the search state every `--checkpoint_interval` seconds of search time (default
+1800); running the same command again resumes from the file, scoring continues at the next candidate of the
+interrupted round, and the result is that of an uninterrupted run. `time` and `jump_time` then add up the search time
+of the segments (`segments` in the stats). The file is removed when the run finishes.
 
 Output: `--output` is the adjacency matrix of the final CPDAG (`--graph_type dag` for the DAG), one row per parent,
 with a header row of variable indices; an undirected edge appears in both directions. `--stats` is a

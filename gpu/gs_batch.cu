@@ -1,5 +1,7 @@
-// CUDA batch scorer for orderings: grow-shrink projection + BIC, one warp per task (ordering, position).
-// See gs_batch.h for the interface. The kernel is the warp-cooperative kernel of the CuPy prototype
+// CUDA batch scorer for orderings: grow-shrink projection + BIC. Two kernels, chosen per chunk (see choose_thread):
+// gs_thread_kernel (one thread per task (ordering, position)) and gs_warp_kernel (one warp per task). See gs_batch.h
+// for the interface.
+// The warp kernel is the warp-cooperative kernel of the CuPy prototype
 // (prototype/gs_gpu_warp.py), made a template on the parent-set bound KMAX and on whether the covariance is staged
 // in shared memory, and driven by an explicit task list so that a caller can score only the positions of an
 // ordering that differ from a base ordering.
@@ -33,6 +35,10 @@ constexpr int kMaxWarpsPerBlock = 32;   // 1024 threads
 constexpr int kNoCandidate = 0x7fffffff;
 constexpr int kBounds[] = {8, 16, 24, 32, 48, 64};
 constexpr int kNumBounds = 6;
+// Kernel choice (KernelChoice::Auto): the thread kernel runs a chunk when its tasks can fill the device with one
+// thread each (tasks >= SMs * resident threads per SM); a smaller chunk goes to the warp kernel, whose 32 lanes share
+// the work of one task. Measured at p = 50: on full chunks the thread kernel is about 3x faster for every parent-set
+// bound seen (16 to 48), while chunks of a few thousand tasks ran up to 50x faster on the warp kernel.
 
 template <int KMAX>
 struct Layout {
@@ -255,6 +261,131 @@ gs_warp_kernel(const double* __restrict__ Cg, const int* __restrict__ orders, co
     if (lane == 0) task_scores[task] = sc[0];
 }
 
+// ---- the default kernel: one thread per task. The same arithmetic as gs_warp_kernel in the same order (so the same
+// scores), but every thread runs the whole grow-shrink search of its task serially, with its Cholesky factor and
+// vectors in local memory.
+__device__ __forceinline__ void chol_serial(const double* __restrict__ C, int p, const int* pa, int k, double* L) {
+    for (int c = 0; c < k; ++c) {
+        const int pc = pa[c];
+        const double* Lc = L + c * (c + 1) / 2;
+        double s = C[pc * p + pc];
+        for (int t = 0; t < c; ++t) s -= Lc[t] * Lc[t];
+        const double dcc = sqrt(s);
+        for (int i = c; i < k; ++i) {
+            double* Li = L + i * (i + 1) / 2;
+            if (i == c) {
+                Li[c] = dcc;
+                continue;
+            }
+            double s2 = C[pa[i] * p + pc];
+            for (int t = 0; t < c; ++t) s2 -= Li[t] * Lc[t];
+            Li[c] = s2 / dcc;
+        }
+    }
+}
+
+constexpr int kThreadsPerBlock = 128;
+
+template <int KMAX, bool SMEM_C>
+__global__ void __launch_bounds__(kThreadsPerBlock)
+gs_thread_kernel(const double* __restrict__ Cg, const int* __restrict__ orders, const int2* __restrict__ tasks,
+                 long long T, int p, double n_samples, double alpha, double* __restrict__ task_scores,
+                 int* __restrict__ flags) {
+    extern __shared__ double smem[];
+    const double* C = Cg;
+    if constexpr (SMEM_C) {
+        const int pp = p * p;
+        for (int i = threadIdx.x; i < pp; i += blockDim.x) smem[i] = Cg[i];
+        __syncthreads();
+        C = smem;
+    }
+    const long long task = static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (task >= T) return;
+    constexpr int LSZ = Layout<KMAX>::LSZ;
+    double L[LSZ];
+    double y[KMAX];
+    double beta[KMAX];
+    double l[KMAX];
+    int pa[KMAX];
+    const int2 tk = tasks[task];
+    const int* ord = orders + static_cast<long long>(tk.x) * p;
+    const int j = tk.y;
+    const int v = ord[j];
+    const double pen = 0.5 * log(n_samples) * alpha;
+    const double Cvv = C[v * p + v];
+    int k = 0;
+    double cur = -0.5 * n_samples * (1.0 + log(Cvv)) - pen;
+
+    // ---- grow
+    while (true) {
+        if (k > 0) chol_serial(C, p, pa, k, L);
+        const double sig0 = Cvv - fsolve(C, p, pa, k, L, v, y);
+        double bs = cur;
+        int bq = kNoCandidate;
+        if (k < KMAX) {
+            for (int q = 0; q < j; ++q) {
+                const int w = ord[q];
+                bool in = false;
+                for (int t = 0; t < k; ++t) in = in || pa[t] == w;
+                if (in) continue;
+                const double ll = fsolve(C, p, pa, k, L, w, l);
+                const double d2 = C[w * p + w] - ll;
+                if (d2 <= 0.0) continue;
+                double cvw = C[w * p + v];
+                for (int t = 0; t < k; ++t) cvw -= l[t] * y[t];
+                const double s2 = sig0 - cvw * cvw / d2;
+                if (s2 <= 0.0) continue;
+                const double s = -0.5 * n_samples * (1.0 + log(s2)) - pen * (k + 2);
+                if (s > bs) {
+                    bs = s;
+                    bq = q;
+                }
+            }
+        } else {
+            flags[0] = 1;   // parent-set bound exceeded: the chunk must be re-run with a larger KMAX
+        }
+        if (bq == kNoCandidate) break;
+        pa[k] = ord[bq];
+        ++k;
+        cur = bs;
+    }
+    atomicMax(flags + 1, k);
+
+    // ---- shrink
+    while (k > 0) {
+        chol_serial(C, p, pa, k, L);
+        const double sig0 = Cvv - fsolve(C, p, pa, k, L, v, y);
+        for (int t = k - 1; t >= 0; --t) {   // beta = L^-T y
+            double s = y[t];
+            for (int u = t + 1; u < k; ++u) s -= L[u * (u + 1) / 2 + t] * beta[u];
+            beta[t] = s / L[t * (t + 1) / 2 + t];
+        }
+        double bs = cur;
+        int bi = kNoCandidate;
+        for (int i = 0; i < k; ++i) {
+            double g = 0.0;   // |L^-1 e_i|^2 = (C[Pa,Pa]^-1)_ii
+            for (int t = i; t < k; ++t) {
+                const double* Lt = L + t * (t + 1) / 2;
+                double s = (t == i) ? 1.0 : 0.0;
+                for (int u = i; u < t; ++u) s -= Lt[u] * l[u];
+                l[t] = s / Lt[t];
+                g += l[t] * l[t];
+            }
+            const double s2 = sig0 + beta[i] * beta[i] / g;
+            const double s = -0.5 * n_samples * (1.0 + log(s2)) - pen * k;
+            if (s > bs) {
+                bs = s;
+                bi = i;
+            }
+        }
+        if (bi == kNoCandidate) break;
+        pa[bi] = pa[k - 1];
+        --k;
+        cur = bs;
+    }
+    task_scores[task] = cur;
+}
+
 struct Slot {
     cudaStream_t stream = nullptr;
     cudaEvent_t ev_copy_start = nullptr, ev_kernel_start = nullptr, ev_kernel_end = nullptr, ev_done = nullptr;
@@ -288,6 +419,10 @@ struct BatchScorer::Impl {
     Stats stats;
     std::string device_name;
     bool attributes_set[kNumBounds][2] = {};
+    KernelChoice kernel = KernelChoice::Auto;
+    long long fill_tasks = 0;     // tasks that occupy every resident thread slot of the device
+    bool fixed_kmax = false;      // ablation: always the largest parent-set bound (64)
+    bool thread_attributes_set[kNumBounds][2] = {};
 
     template <int KMAX, bool SMEM_C>
     static void kernel_attribute(std::size_t bytes) {
@@ -341,8 +476,49 @@ struct BatchScorer::Impl {
         s.kmax = KMAX;
     }
 
+    template <int KMAX, bool SMEM_C>
+    void launch_thread_impl(Slot& s, int bound_index) {
+        const std::size_t bytes = SMEM_C ? static_cast<std::size_t>(p) * p * sizeof(double) : 0;
+        if (!thread_attributes_set[bound_index][SMEM_C ? 1 : 0]) {
+            GS_CUDA_CHECK(cudaFuncSetAttribute(gs_thread_kernel<KMAX, SMEM_C>,
+                                               cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_optin)));
+            thread_attributes_set[bound_index][SMEM_C ? 1 : 0] = true;
+        }
+        const long long blocks = (s.T + kThreadsPerBlock - 1) / kThreadsPerBlock;
+        if (blocks > 0x7fffffffLL) throw std::runtime_error("gsgpu: chunk too large");
+        GS_CUDA_CHECK(cudaMemsetAsync(s.d_flags, 0, 2 * sizeof(int), s.stream));
+        GS_CUDA_CHECK(cudaEventRecord(s.ev_kernel_start, s.stream));
+        gs_thread_kernel<KMAX, SMEM_C><<<static_cast<unsigned>(blocks), kThreadsPerBlock, bytes, s.stream>>>(
+                d_cov, s.d_orders, s.d_tasks, s.T, p, n_samples, alpha, s.d_task_scores, s.d_flags);
+        GS_CUDA_CHECK(cudaGetLastError());
+        GS_CUDA_CHECK(cudaEventRecord(s.ev_kernel_end, s.stream));
+        stats.launches += 1;
+        stats.last_kmax = KMAX;
+        stats.warps_per_block = kThreadsPerBlock / kLanes;
+        stats.smem_cov = SMEM_C;
+        s.kmax = KMAX;
+    }
+
+    template <int KMAX>
+    bool choose_thread(const Slot& s) const {
+        if (kernel == KernelChoice::Thread) return true;
+        if (kernel == KernelChoice::Warp) return false;
+        return s.T >= fill_tasks;
+    }
+
     template <int KMAX>
     void launch_bound(Slot& s, int bound_index) {
+        if (choose_thread<KMAX>(s)) {
+            stats.thread_launches += 1;
+            const bool fits = static_cast<std::size_t>(p) * p * sizeof(double) <= smem_optin;
+            if (smem_mode != SmemCov::Off && fits) {
+                launch_thread_impl<KMAX, true>(s, bound_index);
+            } else {
+                launch_thread_impl<KMAX, false>(s, bound_index);
+            }
+            return;
+        }
+        stats.warp_launches += 1;
         if (choose_smem_cov<KMAX>()) {
             launch_impl<KMAX, true>(s, bound_index);
         } else {
@@ -427,7 +603,7 @@ struct BatchScorer::Impl {
 };
 
 BatchScorer::BatchScorer(const double* cov, int p, double n_samples, double alpha, int n_slots, SmemCov smem,
-                         int device)
+                         int device, KernelChoice kernel, bool fixed_kmax)
     : impl_(std::make_unique<Impl>()) {
     if (p < 1 || p > 1024) throw std::runtime_error("gsgpu: p must be in 1..1024");
     if (n_slots < 1) n_slots = 1;
@@ -436,6 +612,8 @@ BatchScorer::BatchScorer(const double* cov, int p, double n_samples, double alph
     impl_->alpha = alpha;
     impl_->device = device;
     impl_->smem_mode = smem;
+    impl_->kernel = kernel;
+    impl_->fixed_kmax = fixed_kmax;
     GS_CUDA_CHECK(cudaSetDevice(device));
     cudaDeviceProp prop{};
     GS_CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
@@ -443,6 +621,7 @@ BatchScorer::BatchScorer(const double* cov, int p, double n_samples, double alph
     int optin = 0;
     GS_CUDA_CHECK(cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, device));
     impl_->smem_optin = static_cast<std::size_t>(optin);
+    impl_->fill_tasks = static_cast<long long>(prop.multiProcessorCount) * prop.maxThreadsPerMultiProcessor;
     if (impl_->warps_per_block<8>(false) < 1) throw std::runtime_error("gsgpu: p too large for shared memory");
     GS_CUDA_CHECK(cudaMalloc(reinterpret_cast<void**>(&impl_->d_cov), static_cast<std::size_t>(p) * p * sizeof(double)));
     GS_CUDA_CHECK(cudaMemcpy(impl_->d_cov, cov, static_cast<std::size_t>(p) * p * sizeof(double), cudaMemcpyHostToDevice));
@@ -515,7 +694,7 @@ void BatchScorer::submit(int slot, const int* orders, int N, const Task* tasks, 
     impl_->stats.chunks += 1;
     impl_->stats.orders += N;
     impl_->stats.tasks += T;
-    impl_->enqueue(s, Impl::round_kmax(kmax_hint));
+    impl_->enqueue(s, impl_->fixed_kmax ? kBounds[kNumBounds - 1] : Impl::round_kmax(kmax_hint));
     const auto t3 = std::chrono::steady_clock::now();
     impl_->stats.host_capacity_seconds += std::chrono::duration<double>(t1 - t0).count();
     impl_->stats.host_memcpy_seconds += std::chrono::duration<double>(t2 - t1).count();

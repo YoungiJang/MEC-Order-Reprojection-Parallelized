@@ -75,12 +75,19 @@ private:
 #ifdef MEC_GPU
 namespace gsgpu { class BatchScorer; }
 
-// CUDA batch scorer (gpu/gs_batch.cu): every ordering of a chunk is projected in full on the GPU, one warp per
-// (ordering, variable). Chunks are copied to pinned memory and scored on a stream per slot. A chunk whose parent
+// CUDA batch scorer (gpu/gs_batch.cu): every ordering of a chunk is projected in full on the GPU, one task per
+// (ordering, variable), by the thread or the warp kernel chosen per chunk. Chunks are copied to pinned memory and scored on a stream per slot. A chunk whose parent
 // sets exceed the largest kernel bound (64) is scored on the CPU instead (counted as a fallback).
 class GpuBatchScorer final : public OrderBatchScorer {
 public:
-    GpuBatchScorer(Scorer& cpu_scorer, const BICScorer& bic, int slots, const std::string& smem_cov);
+    // ablation: comma-separated switches of the optimizations, for the experiments only (empty = all on):
+    //   warp_kernel    always the warp kernel (one warp per task) instead of the per-chunk choice
+    //   thread_kernel  always the thread kernel (one thread per task) instead of the per-chunk choice
+    //   natural_order  tasks listed ordering by ordering (positions ascending) instead of heaviest position first
+    //   fixed_kmax     every chunk launched with the largest parent-set bound (64) instead of the adaptive one
+    //   sync           wait for every chunk right after submitting it (no overlap of enumeration, copies and kernel)
+    GpuBatchScorer(Scorer& cpu_scorer, const BICScorer& bic, int slots, const std::string& smem_cov,
+                   const std::string& ablation = "");
     ~GpuBatchScorer() override;
     int n_slots() const override;
     int default_chunk_size() const override { return 8192; }
@@ -99,7 +106,11 @@ private:
         std::vector<double> scores;
         int n = 0;
         long long t = 0;
+        bool done = false;             // sync ablation: already collected in submit
+        bool ok = true;
     };
+    bool natural_order_ = false;
+    bool sync_ = false;
     int p_;
     CpuBatchScorer fallback_;
     std::unique_ptr<gsgpu::BatchScorer> gpu_;
@@ -116,4 +127,5 @@ std::unique_ptr<OrderBatchScorer> make_batch_scorer(const std::string& kind,
                                                     BICScorer& scorer,
                                                     int omp_threads,
                                                     int gpu_slots,
-                                                    const std::string& gpu_smem_cov);
+                                                    const std::string& gpu_smem_cov,
+                                                    const std::string& gpu_ablation = "");

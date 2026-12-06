@@ -1,6 +1,6 @@
 #pragma once
 
-// CUDA batch scorer for orderings: the grow-shrink projection with the BIC, one warp per task (ordering, position).
+// CUDA batch scorer for orderings: the grow-shrink projection with the BIC, one task per (ordering, position).
 //
 // This header is plain C++ (no CUDA types) so that the C++ core can include it; the implementation lives in
 // gs_batch.cu and is compiled only when the core is built with -DMEC_GPU=ON.
@@ -11,11 +11,17 @@
 // from a base ordering whose other local scores are already known (the predecessor SET of a position outside such a
 // segment is unchanged, hence so is its parent set and score). Tasks should be listed heaviest first (largest j).
 //
-// Kernel (gs_batch.cu): the 32 lanes of a warp evaluate the candidate parents of a grow step (or the candidate
-// removals of a shrink step) in parallel and a shuffle reduction picks the best; the Cholesky factor of C[Pa,Pa] is
-// computed by the warp into shared memory and shared by all candidate evaluations of the step. Optionally the
-// covariance matrix is staged in shared memory as well. Instantiations for parent-set bounds 8/16/24/32/48/64 are
-// selected from a hint and a chunk is re-run with the next bound on overflow.
+// Kernels (gs_batch.cu). The thread kernel gives each task one thread that runs the whole grow-shrink search of its
+// variable serially, with its Cholesky factor of C[Pa,Pa] in local memory; the parallelism is across the N*p tasks of
+// a chunk. The warp kernel gives each task a warp whose 32 lanes evaluate the candidate parents of a grow step (or
+// the candidate removals of a shrink step) in parallel, with a shuffle reduction and the Cholesky factor in shared
+// memory. Neither wins everywhere: the thread kernel is about 3x faster on chunks large enough to fill the device
+// (most lanes of a warp idle at p = 50), the warp kernel up to 50x faster on small chunks (too few threads to fill
+// the device, each with a long serial search). By default (KernelChoice::Auto) every chunk takes the thread kernel
+// when its tasks fill the device (SMs x resident threads per SM), the warp kernel otherwise;
+// --gpu_ablation thread_kernel / warp_kernel force one of them. Both give the same scores. Optionally the covariance
+// matrix is staged in shared memory. Instantiations for parent-set bounds 8/16/24/32/48/64 are selected from a hint
+// and a chunk is re-run with the next bound on overflow.
 
 #include <cstddef>
 #include <memory>
@@ -24,6 +30,7 @@
 namespace gsgpu {
 
 enum class SmemCov { Auto, On, Off };
+enum class KernelChoice { Auto, Thread, Warp };
 
 struct Task {
     int order;      // index of the ordering within the chunk
@@ -44,6 +51,8 @@ struct Stats {
     double host_enqueue_seconds = 0.0;  // submit(): queuing the copies and the kernel launch
     int max_parents_seen = 0;           // largest parent set after grow, over all chunks
     int last_kmax = 0;                  // bound of the last launch
+    long long thread_launches = 0;      // launches of the thread kernel (reruns included)
+    long long warp_launches = 0;        // launches of the warp kernel (reruns included)
     int warps_per_block = 0;            // of the last launch
     bool smem_cov = false;              // covariance staged in shared memory (last launch)
 };
@@ -53,8 +62,12 @@ public:
     // cov: p x p covariance used by the BIC (symmetric, so row- or column-major storage both work); n_samples and
     // alpha as in the BIC: local(v | Pa) = -n/2 (1 + log var(v|Pa)) - alpha/2 log(n) (|Pa| + 1).
     // n_slots: chunks that may be in flight at once, each on its own stream (double buffering: 2).
+    // kernel: Auto chooses the thread or the warp kernel per chunk (see above); Thread / Warp force one of them (the
+    // experiments, --gpu_ablation thread_kernel / warp_kernel). fixed_kmax (ablation): the largest parent-set bound
+    // for every chunk instead of the one from the hint.
     BatchScorer(const double* cov, int p, double n_samples, double alpha, int n_slots = 2,
-                SmemCov smem = SmemCov::Auto, int device = 0);
+                SmemCov smem = SmemCov::Auto, int device = 0, KernelChoice kernel = KernelChoice::Auto,
+                bool fixed_kmax = false);
     ~BatchScorer();
     BatchScorer(const BatchScorer&) = delete;
     BatchScorer& operator=(const BatchScorer&) = delete;
