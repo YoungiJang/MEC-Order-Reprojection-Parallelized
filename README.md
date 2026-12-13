@@ -165,16 +165,17 @@ Order, from a fresh clone (each step needs the outputs of the previous ones; the
 graphs with the sweep's):
 
 1. `conda env create -f environment.yml && conda activate mec-order-reprojection-gpu`
-2. `bash data_generation/data_generation.sh` (the 270 datasets)
-3. `sbatch slurm/p50_sweep.sh`, then the runs that hit the default cap again without it:
+2. build `core/build_gpu/amojump` as in [Build](#build) (used by step 4 unless the frozen `06a4d3c` binary is present)
+3. `bash data_generation/data_generation.sh` (the 270 datasets)
+4. `sbatch slurm/p50_sweep.sh`, then the runs that hit the default cap again without it:
    ```bash
    sbatch --array=0-23 --export=ALL,LIST=slurm/lists/nocap_all.txt,SCORER=gpu slurm/p50_nocap.sh
    sbatch --array=0-21 --export=ALL,LIST=slurm/lists/nocap_omp22.txt,SCORER=omp slurm/p50_nocap.sh
    BIN=$PWD/core/build_gpu/amojump sbatch --array=0-1 --export=ALL,LIST=slurm/lists/nocap_omp_long.txt,SCORER=omp,CKPT=1 slurm/p50_nocap.sh
    ```
    (the last two take over two days; with `CKPT=1` a resubmission of the same command resumes them)
-4. `sbatch slurm/bench_build.sh`, then `slurm/bench_omp.sh` and `slurm/bench_gpu.sh`
-5. `sbatch slurm/p50_auto.sh` and `slurm/p50_thread.sh`
+5. `sbatch slurm/bench_build.sh`, then `sbatch slurm/bench_omp.sh` and `sbatch slurm/bench_gpu.sh`
+6. `sbatch slurm/p50_auto.sh` and `sbatch slurm/p50_thread.sh`
 
 | script | what it runs | binary |
 |---|---|---|
