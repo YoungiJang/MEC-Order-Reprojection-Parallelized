@@ -22,10 +22,4 @@ slurm/logs/*
 .vscode/
 # kept local for now (not published)
 prototype/
-docs/*
-!docs/report/
-docs/report/*
-!docs/report/bench_tables.py
-!docs/talk/
-docs/talk/*
-!docs/talk/collect_grid.py
+docs/

@@ -54,7 +54,6 @@ scored on separate CUDA streams, so the CPU enumerates the next chunk while the 
 | `data_generation/` | ground-truth DAGs (ER, scale-free) and linear-Gaussian samples |
 | `environment.yml` | toolchain (pinned Python packages of the generator, CMake, Eigen 3.4, BLAS, CUDA 12.6 nvcc) |
 | `slurm/` | SLURM scripts of the experiments (see [Experiments](#experiments)); logs go to `slurm/logs/` |
-| `docs/report/bench_tables.py`, `docs/talk/collect_grid.py` | summaries of the results in `outputs/` (benchmark tables, grid speed-ups) |
 
 ## Build
 
@@ -175,9 +174,8 @@ so submit them from it (`sbatch slurm/<script>.sh`). The samples are read from `
 
 `p50_sweep.sh` and `p50_nocap.sh` expect a build of commit `06a4d3c` copied to `outputs/p50_sweep/amojump_06a4d3c`
 (or `BIN=...` for `p50_nocap.sh`); a build of the current source returns the same graphs. Every script compares
-the final CPDAG with a reference and records `same=yes|no`. After the runs,
-`python docs/report/bench_tables.py` prints the benchmark tables (single thread, OpenMP scaling, optimization ladder,
-chunk sizes) and `python docs/talk/collect_grid.py` pairs the OpenMP and GPU times of the grid.
+the final CPDAG with a reference and records `same=yes|no` next to the search time in its `results.tsv` / `.tsv`
+file under `outputs/`.
 
 Main results (RTX 6000 Ada vs. Xeon Gold 6430): on the six heavy instances the GPU takes 6.9 s against 1,023 s with
 28 OpenMP threads and 25,532 s on one thread; on the 270 grid runs it returns the same graph as the CPU every time and
