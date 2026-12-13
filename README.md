@@ -53,6 +53,8 @@ scored on separate CUDA streams, so the CPU enumerates the next chunk while the 
 | `core/third_party/` | cnpy (`.npy` reader), cxxopts (command line) |
 | `data_generation/` | ground-truth DAGs (ER, scale-free) and linear-Gaussian samples |
 | `environment.yml` | toolchain (pinned Python packages of the generator, CMake, Eigen 3.4, BLAS, CUDA 12.6 nvcc) |
+| `slurm/` | SLURM scripts of the experiments (see [Experiments](#experiments)); logs go to `slurm/logs/` |
+| `docs/report/bench_tables.py`, `docs/talk/collect_grid.py` | summaries of the results in `outputs/` (benchmark tables, grid speed-ups) |
 
 ## Build
 
@@ -150,3 +152,34 @@ with a header row of variable indices; an undirected edge appears in both direct
 (moves), `pj_rounds`, `pj_candidates` (candidate orderings scored), `pj_orders` (all projections), `pj_enum` (AMO
 orderings enumerated), `pj_capped`, `bic_calls` (BIC evaluations on the CPU) and, for the GPU scorer, its timings
 (`gpu_kernel_seconds`, `gpu_submit_seconds`, `gpu_wait_seconds`, ...).
+
+## Experiments
+
+The scripts in `slurm/` produce every number of the final report. They use paths relative to the repository root,
+so submit them from it (`sbatch slurm/<script>.sh`). The samples are read from `data/samples/ER` (override with
+`DATA=...`), the toolchain is taken from the active conda environment (override with `CUDA=...`, `EIGEN=...`,
+`CXX=...`), and the `#SBATCH` partition, node and GPU lines must be adapted to the cluster. Results are written to
+`outputs/` (not tracked). All runs use p = 50 ER graphs with average degree 2, 3, 5, n = 1e3, 1e4, 1e5 samples,
+30 graphs per setting, `--alpha 2.0` and the random seed-42 start.
+
+| script | what it runs | binary |
+|---|---|---|
+| `bench_build.sh` | builds `core/build_bench` and freezes it as `outputs/bench/amojump_bench`; checks that every `--gpu_ablation` switch leaves the result unchanged | builds it |
+| `bench_cpu.sh` | six heavy instances (0.07-1.4 M candidates each) on one CPU thread | `amojump_bench` |
+| `bench_omp.sh` | the same instances with 28, 14, 7, 4 OpenMP threads | `amojump_bench` |
+| `bench_gpu.sh` | GPU optimization ladder for both kernels (3 repetitions) and the chunk-size sweep | `amojump_bench` |
+| `p50_sweep.sh` | the grid with the `gpu` and `omp` (28 threads) scorers, one array task per cell; run with `NS_LIST="1000 10000 100000"` | `outputs/p50_sweep/amojump_06a4d3c` |
+| `p50_nocap.sh` | reruns, without an effective cap (`--jump_cap 1e12`), the runs of the sweep that hit the default cap; `LIST=slurm/lists/<file>.txt SCORER=gpu\|omp` | `outputs/p50_sweep/amojump_06a4d3c` |
+| `p50_auto.sh` | the grid with the per-chunk kernel choice; builds the current source into `core/build_gpu` | builds it |
+| `p50_thread.sh` | the grid with the thread kernel forced on every chunk | `amojump_bench` |
+
+`p50_sweep.sh` and `p50_nocap.sh` expect a build of commit `06a4d3c` copied to `outputs/p50_sweep/amojump_06a4d3c`
+(or `BIN=...` for `p50_nocap.sh`); a build of the current source returns the same graphs. Every script compares
+the final CPDAG with a reference and records `same=yes|no`. After the runs,
+`python docs/report/bench_tables.py` prints the benchmark tables (single thread, OpenMP scaling, optimization ladder,
+chunk sizes) and `python docs/talk/collect_grid.py` pairs the OpenMP and GPU times of the grid.
+
+Main results (RTX 6000 Ada vs. Xeon Gold 6430): on the six heavy instances the GPU takes 6.9 s against 1,023 s with
+28 OpenMP threads and 25,532 s on one thread; on the 270 grid runs it returns the same graph as the CPU every time and
+is on average 3-87x faster than 28 OpenMP threads, depending on the setting (median per run 12x).
+

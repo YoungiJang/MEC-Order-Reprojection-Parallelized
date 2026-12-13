@@ -5,6 +5,7 @@ __pycache__/
 data/
 outputs/
 slurm/*
+!slurm/bench_build.sh
 !slurm/bench_common.sh
 !slurm/bench_cpu.sh
 !slurm/bench_omp.sh
