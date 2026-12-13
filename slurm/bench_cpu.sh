@@ -5,10 +5,10 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=16G
 #SBATCH --time=2-00:00:00
-#SBATCH --output=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/logs/benchcpu_%j.out
+#SBATCH --output=slurm/logs/benchcpu_%j.out
 # Single-thread CPU baseline (the research implementation's speed) on the six instances, two runs at a time.
 set -uo pipefail
-source /mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/bench_common.sh
+source "${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/slurm/bench_common.sh"
 i=0
 for inst in "${INSTANCES[@]}"; do
   run cpu1 $inst 1 --batch_scorer cpu &

@@ -6,12 +6,12 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=32G
 #SBATCH --time=1-00:00:00
-#SBATCH --output=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/logs/p50thread_%j.out
+#SBATCH --output=slurm/logs/p50thread_%j.out
 # The p = 50 grid (deg 2/3/5 x n 1e3/1e4/1e5 x seeds 1..30) on the GPU with the one-thread-per-task kernel
 # (--gpu_ablation thread_kernel), no effective cap. Rows in outputs/p50_thread/results.tsv; same = final CPDAG equal to
 # the warp-kernel result (the sweep's, or its uncapped re-run where the sweep hit the cap).
 set -uo pipefail
-source /mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/bench_common.sh
+source "${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/slurm/bench_common.sh"
 OUT=$ROOT/outputs/p50_thread; mkdir -p $OUT; RES=$OUT/results.tsv
 [ -f $RES ] || printf "deg\tn\tseed\trc\tsame\tjump_time\tcandidates\tcapped\tgpu_kernel_s\n" > $RES
 for d in 2.0 3.0 5.0; do for n in 1000 10000 100000; do for s in $(seq 1 30); do

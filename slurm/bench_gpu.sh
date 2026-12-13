@@ -6,10 +6,10 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=16G
 #SBATCH --time=1-00:00:00
-#SBATCH --output=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/logs/benchgpu_%j.out
+#SBATCH --output=slurm/logs/benchgpu_%j.out
 # GPU optimization ladder (each step adds one optimization to the previous one) and chunk-size sweep on the six instances.
 set -uo pipefail
-source /mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/bench_common.sh
+source "${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/slurm/bench_common.sh"
 nvidia-smi --query-gpu=name --format=csv,noheader | head -1
 # two kernels (one warp per task, one thread per task), each from all optimizations off to all on
 LADDER=()

@@ -14,6 +14,9 @@ slurm/*
 !slurm/p50_auto.sh
 !slurm/p50_thread.sh
 !slurm/lists/
+!slurm/logs/
+slurm/logs/*
+!slurm/logs/.gitkeep
 *.code-workspace
 .vscode/
 # kept local for now (not published)

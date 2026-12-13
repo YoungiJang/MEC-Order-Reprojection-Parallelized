@@ -4,14 +4,14 @@
 #SBATCH --nodelist=colossal
 #SBATCH --mem=64G
 #SBATCH --time=2-00:00:00
-#SBATCH --output=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/logs/p50nocap_%A_%a.out
+#SBATCH --output=slurm/logs/p50nocap_%A_%a.out
 # Re-run, without an effective cap (--jump_cap 1e12), the (cell, seed) runs of slurm/p50_sweep.sh whose gpu run hit
 # the default cap 2e6. One array task per line of $LIST ("deg n seed"); SCORER=gpu|omp (omp with 28 threads, as in the
 # sweep). Same frozen binary, start (random seed 42) and data. Output: <cell>/nocap/; one result row per run in
 # <cell>/nocap/row_s<seed>_<scorer>.tsv (columns as in the sweep's results.tsv plus cap and same_as_cap2e6).
 set -uo pipefail
-ROOT=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized
-DATA=/mnt/nfs/colossal/youngin/BOSS_develop/data/samples/ER
+ROOT="${ROOT:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}}"   # repository root (submit from it)
+DATA="${DATA:-$ROOT/data/samples/ER}"   # samples of data_generation/ (override with DATA=...)
 A=${BIN:-$ROOT/outputs/p50_sweep/amojump_06a4d3c}   # BIN: amojump_ckpt (same search, plus --checkpoint)
 SC=${SCORER:?}; CAP=1000000000000; T=28
 read DEG N SEED < <(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" ${LIST:?})

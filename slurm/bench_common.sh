@@ -1,6 +1,6 @@
 # Shared settings of the benchmark scripts (sourced).
-ROOT=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized
-DATA=/mnt/nfs/colossal/youngin/BOSS_develop/data/samples/ER
+ROOT="${ROOT:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}}"   # repository root (submit from it)
+DATA="${DATA:-$ROOT/data/samples/ER}"   # samples of data_generation/ (override with DATA=...)
 SW=$ROOT/outputs/p50_sweep
 B=$ROOT/outputs/bench
 A=$B/amojump_bench

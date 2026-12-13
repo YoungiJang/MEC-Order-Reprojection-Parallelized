@@ -7,15 +7,15 @@
 #SBATCH --mem=96G
 #SBATCH --time=2-00:00:00
 #SBATCH --array=0-8%2
-#SBATCH --output=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/logs/p50sweep_%A_%a.out
+#SBATCH --output=slurm/logs/p50sweep_%A_%a.out
 # AMO-jump (product/best; fresh grow-shrink trees per projection, no BIC cache) on p=50 ER graphs,
 # deg {2,3,5} x n {1e5,1e6,1e7} (one array task per cell), 30 graphs each, random seed-42 start, default cap,
 # candidates scored by gpu and by omp (28 threads); no single-thread cpu runs.
 # A (seed, scorer) run whose stats already exist is not run again (a resubmission resumes the cell). With
 # GPU_ONLY_WHEN_CAPPED=1 the omp run is skipped on graphs whose gpu run hit the cap (the expensive ones).
 set -uo pipefail
-ROOT=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized
-DATA=/mnt/nfs/colossal/youngin/BOSS_develop/data/samples/ER
+ROOT="${ROOT:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}}"   # repository root (submit from it)
+DATA="${DATA:-$ROOT/data/samples/ER}"   # samples of data_generation/ (override with DATA=...)
 A=$ROOT/outputs/p50_sweep/amojump_06a4d3c          # frozen copy of the binary of commit 06a4d3c
 DEGS=(2.0 3.0 5.0); NS=(${NS_LIST:-100000 1000000 10000000})   # NS_LIST overrides the sample sizes
 DEG=${DEGS[$((SLURM_ARRAY_TASK_ID / ${#NS[@]}))]}; N=${NS[$((SLURM_ARRAY_TASK_ID % ${#NS[@]}))]}

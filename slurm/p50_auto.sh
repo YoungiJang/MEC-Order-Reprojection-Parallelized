@@ -6,7 +6,7 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=32G
 #SBATCH --time=1-00:00:00
-#SBATCH --output=/mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/logs/p50auto_%j.out
+#SBATCH --output=slurm/logs/p50auto_%j.out
 # Builds the current source (kernel chosen per chunk, KernelChoice::Auto) into core/build_gpu, freezes the binary as
 # outputs/p50_auto/amojump_auto and runs the p = 50 grid (deg 2/3/5 x n 1e3/1e4/1e5 x seeds 1..30) with the default
 # GPU scorer, no effective cap (rule: thread kernel iff the chunk fills the device; the first version with an extra
@@ -14,8 +14,8 @@
 # Rows in outputs/p50_auto/results.tsv; same = final CPDAG equal to the warp-kernel result (the sweep's, or its uncapped
 # re-run where the sweep hit the cap); thread/warp = kernel launches of each kind.
 set -uo pipefail
-source /mnt/nfs/colossal/youngin/MEC-Order-Reprojection-Parallelized/slurm/bench_common.sh
-CUDA=/opt/anaconda3/envs/cuda-proj; EIGEN=/mnt/nfs/colossal/youngin/eigen-3.4.0/include/eigen3
+source "${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/slurm/bench_common.sh"
+CUDA="${CUDA:-$CONDA_PREFIX}"; EIGEN="${EIGEN:-$CONDA_PREFIX/include/eigen3}"   # toolchain of environment.yml
 export PATH=$CUDA/bin:$PATH
 OUT=$ROOT/outputs/p50_auto; mkdir -p $OUT; RES=$OUT/results.tsv
 if [ ! -x $OUT/amojump_auto ]; then
