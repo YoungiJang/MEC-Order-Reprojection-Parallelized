@@ -16,7 +16,8 @@
 set -uo pipefail
 ROOT="${ROOT:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}}"   # repository root (submit from it)
 DATA="${DATA:-$ROOT/data/samples/ER}"   # samples of data_generation/ (override with DATA=...)
-A=${BIN:-$ROOT/outputs/p50_sweep/amojump_06a4d3c}   # frozen copy of the binary of commit 06a4d3c (BIN=... overrides)
+A=$ROOT/outputs/p50_sweep/amojump_06a4d3c; [ -x "$A" ] || A=$ROOT/core/build_gpu/amojump
+A=${BIN:-$A}   # frozen copy of the binary of commit 06a4d3c if present, else the current build (BIN=... overrides)
 DEGS=(2.0 3.0 5.0); NS=(${NS_LIST:-1000 10000 100000})   # NS_LIST overrides the sample sizes
 DEG=${DEGS[$((SLURM_ARRAY_TASK_ID / ${#NS[@]}))]}; N=${NS[$((SLURM_ARRAY_TASK_ID % ${#NS[@]}))]}
 P=50; T=$SLURM_CPUS_PER_TASK; RUN_TIMEOUT=${RUN_TIMEOUT:-14400}

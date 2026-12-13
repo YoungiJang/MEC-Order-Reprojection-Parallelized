@@ -12,7 +12,8 @@
 set -uo pipefail
 ROOT="${ROOT:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}}"   # repository root (submit from it)
 DATA="${DATA:-$ROOT/data/samples/ER}"   # samples of data_generation/ (override with DATA=...)
-A=${BIN:-$ROOT/outputs/p50_sweep/amojump_06a4d3c}   # BIN: amojump_ckpt (same search, plus --checkpoint)
+A=$ROOT/outputs/p50_sweep/amojump_06a4d3c; [ -x "$A" ] || A=$ROOT/core/build_gpu/amojump
+A=${BIN:-$A}   # same choice as p50_sweep.sh; BIN: amojump_ckpt (same search, plus --checkpoint)
 SC=${SCORER:?}; CAP=1000000000000; T=28
 read DEG N SEED < <(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" ${LIST:?})
 P=50; CELL=$ROOT/outputs/p50_sweep/var${P}_deg${DEG}_n${N}; OUT=$CELL/nocap; mkdir -p $OUT

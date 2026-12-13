@@ -181,13 +181,14 @@ graphs with the sweep's):
 | `bench_build.sh` | builds `core/build_bench` and freezes it as `outputs/bench/amojump_bench`; checks that every `--gpu_ablation` switch leaves the result unchanged | builds it |
 | `bench_omp.sh` | six heavy instances (0.07-1.4 M candidates each) with 28, 14, 7, 4 OpenMP threads | `amojump_bench` |
 | `bench_gpu.sh` | GPU optimization ladder for both kernels (3 repetitions) and the chunk-size sweep | `amojump_bench` |
-| `p50_sweep.sh` | the grid with the `gpu` and `omp` (28 threads) scorers, one array task per cell | `outputs/p50_sweep/amojump_06a4d3c` |
-| `p50_nocap.sh` | reruns, without an effective cap (`--jump_cap 1e12`), the runs of the sweep that hit the default cap; `LIST=slurm/lists/<file>.txt SCORER=gpu\|omp` | `outputs/p50_sweep/amojump_06a4d3c` |
+| `p50_sweep.sh` | the grid with the `gpu` and `omp` (28 threads) scorers, one array task per cell | `amojump_06a4d3c` if present, else `core/build_gpu/amojump` |
+| `p50_nocap.sh` | reruns, without an effective cap (`--jump_cap 1e12`), the runs of the sweep that hit the default cap; `LIST=slurm/lists/<file>.txt SCORER=gpu\|omp` | `amojump_06a4d3c` if present, else `core/build_gpu/amojump` |
 | `p50_auto.sh` | the grid with the per-chunk kernel choice; builds the current source into `core/build_gpu` | builds it |
 | `p50_thread.sh` | the grid with the thread kernel forced on every chunk | `amojump_bench` |
 
-`p50_sweep.sh` and `p50_nocap.sh` expect a build of commit `06a4d3c` copied to `outputs/p50_sweep/amojump_06a4d3c`
-(or `BIN=...`); a build of the current source returns the same graphs, e.g. `BIN=$PWD/core/build_gpu/amojump`. Every script compares
+`p50_sweep.sh` and `p50_nocap.sh` use a build of commit `06a4d3c` copied to `outputs/p50_sweep/amojump_06a4d3c` if
+it exists (it is not tracked), and otherwise the current build `core/build_gpu/amojump`, which returns the same graphs;
+`BIN=...` overrides both. Every script compares
 the final CPDAG with a reference and records `same=yes|no` next to the search time in its `results.tsv` / `.tsv`
 file under `outputs/`.
 
