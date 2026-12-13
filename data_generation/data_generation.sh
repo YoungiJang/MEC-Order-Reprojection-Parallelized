@@ -27,7 +27,7 @@ M=(2 4 6)                                     # used when GRAPH_TYPE=Scale-Free
 N_GRAPHS=30
 
 # 6. sample sizes   ->  one dataset per (graph, sample size)
-N_SAMPLES=(100000 1000000 10000000)
+N_SAMPLES=(1000 10000 100000)          # the sample sizes of the experiments
 # =====================================================================
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

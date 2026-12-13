@@ -97,7 +97,7 @@ MEC-Order-Reprojection research repository (a seed reproduces its datasets byte 
 - `data_generation.sh`: the settings block (graph type, `P`, `DEG` or `M`, `N_GRAPHS`, `N_SAMPLES`) and the call.
 
 ```bash
-PYTHONNOUSERSITE=1 bash data_generation/data_generation.sh        # p=50, deg 2/3/5, n 1e5/1e6/1e7, seeds 1..30
+PYTHONNOUSERSITE=1 bash data_generation/data_generation.sh        # p=50, deg 2/3/5, n 1e3/1e4/1e5, seeds 1..30
 PYTHONNOUSERSITE=1 python data_generation/generate_samples.py --graph_type er --p 50 --avg_deg 3 \
       --n_graphs 30 --n_samples 10000                              # one cell directly
 ```
@@ -161,23 +161,37 @@ so submit them from it (`sbatch slurm/<script>.sh`). The samples are read from `
 `outputs/` (not tracked). All runs use p = 50 ER graphs with average degree 2, 3, 5, n = 1e3, 1e4, 1e5 samples,
 30 graphs per setting, `--alpha 2.0` and the random seed-42 start.
 
+Order, from a fresh clone (each step needs the outputs of the previous ones; the later scripts compare their final
+graphs with the sweep's):
+
+1. `conda env create -f environment.yml && conda activate mec-order-reprojection-gpu`
+2. `bash data_generation/data_generation.sh` (the 270 datasets)
+3. `sbatch slurm/p50_sweep.sh`, then the runs that hit the default cap again without it:
+   ```bash
+   sbatch --array=0-23 --export=ALL,LIST=slurm/lists/nocap_all.txt,SCORER=gpu slurm/p50_nocap.sh
+   sbatch --array=0-21 --export=ALL,LIST=slurm/lists/nocap_omp22.txt,SCORER=omp slurm/p50_nocap.sh
+   BIN=$PWD/core/build_gpu/amojump sbatch --array=0-1 --export=ALL,LIST=slurm/lists/nocap_omp_long.txt,SCORER=omp,CKPT=1 slurm/p50_nocap.sh
+   ```
+   (the last two take over two days; with `CKPT=1` a resubmission of the same command resumes them)
+4. `sbatch slurm/bench_build.sh`, then `slurm/bench_omp.sh` and `slurm/bench_gpu.sh`
+5. `sbatch slurm/p50_auto.sh` and `slurm/p50_thread.sh`
+
 | script | what it runs | binary |
 |---|---|---|
 | `bench_build.sh` | builds `core/build_bench` and freezes it as `outputs/bench/amojump_bench`; checks that every `--gpu_ablation` switch leaves the result unchanged | builds it |
-| `bench_cpu.sh` | six heavy instances (0.07-1.4 M candidates each) on one CPU thread | `amojump_bench` |
-| `bench_omp.sh` | the same instances with 28, 14, 7, 4 OpenMP threads | `amojump_bench` |
+| `bench_omp.sh` | six heavy instances (0.07-1.4 M candidates each) with 28, 14, 7, 4 OpenMP threads | `amojump_bench` |
 | `bench_gpu.sh` | GPU optimization ladder for both kernels (3 repetitions) and the chunk-size sweep | `amojump_bench` |
-| `p50_sweep.sh` | the grid with the `gpu` and `omp` (28 threads) scorers, one array task per cell; run with `NS_LIST="1000 10000 100000"` | `outputs/p50_sweep/amojump_06a4d3c` |
+| `p50_sweep.sh` | the grid with the `gpu` and `omp` (28 threads) scorers, one array task per cell | `outputs/p50_sweep/amojump_06a4d3c` |
 | `p50_nocap.sh` | reruns, without an effective cap (`--jump_cap 1e12`), the runs of the sweep that hit the default cap; `LIST=slurm/lists/<file>.txt SCORER=gpu\|omp` | `outputs/p50_sweep/amojump_06a4d3c` |
 | `p50_auto.sh` | the grid with the per-chunk kernel choice; builds the current source into `core/build_gpu` | builds it |
 | `p50_thread.sh` | the grid with the thread kernel forced on every chunk | `amojump_bench` |
 
 `p50_sweep.sh` and `p50_nocap.sh` expect a build of commit `06a4d3c` copied to `outputs/p50_sweep/amojump_06a4d3c`
-(or `BIN=...` for `p50_nocap.sh`); a build of the current source returns the same graphs. Every script compares
+(or `BIN=...`); a build of the current source returns the same graphs, e.g. `BIN=$PWD/core/build_gpu/amojump`. Every script compares
 the final CPDAG with a reference and records `same=yes|no` next to the search time in its `results.tsv` / `.tsv`
 file under `outputs/`.
 
 Main results (RTX 6000 Ada vs. Xeon Gold 6430): on the six heavy instances the GPU takes 6.9 s against 1,023 s with
-28 OpenMP threads and 25,532 s on one thread; on the 270 grid runs it returns the same graph as the CPU every time and
+28 OpenMP threads; on the 270 grid runs it returns the same graph as the CPU every time and
 is on average 3-87x faster than 28 OpenMP threads, depending on the setting (median per run 12x).
 
